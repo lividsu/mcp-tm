@@ -1,0 +1,23 @@
+[project]
+name = "mcp-tm"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Livid Su", email = "qq1532250087@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "mcp[cli]",
+    "pandas",
+    "sqlalchemy",
+    "python-dotenv",
+    "pymysql",
+]
+
+[project.scripts]
+mcp-tm = "mcp_tm:main"
+
+[build-system]
+requires = ["uv_build>=0.10.8,<0.11.0"]
+build-backend = "uv_build"
