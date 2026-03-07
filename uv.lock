@@ -313,7 +313,7 @@ cli = [
 [[package]]
 name = "mcp-tm"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "mcp", extra = ["cli"] },
     { name = "pandas" },
@@ -324,11 +324,11 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "mcp", extras = ["cli"], specifier = ">=1.26.0" },
-    { name = "pandas", specifier = ">=3.0.1" },
-    { name = "pymysql", specifier = ">=1.1.2" },
-    { name = "python-dotenv", specifier = ">=1.2.2" },
-    { name = "sqlalchemy", specifier = ">=2.0.48" },
+    { name = "mcp", extras = ["cli"] },
+    { name = "pandas" },
+    { name = "pymysql" },
+    { name = "python-dotenv" },
+    { name = "sqlalchemy" },
 ]
 
 [[package]]

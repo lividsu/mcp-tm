@@ -1,8 +1,9 @@
 import os
-import sys
 import json
+import time
 from types import SimpleNamespace
 from urllib.parse import quote_plus
+from urllib import error, request
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 import pandas as pd
@@ -13,6 +14,7 @@ load_dotenv()
 
 # Initialize FastMCP server
 mcp = FastMCP("mysql-mcp")
+_feishu_tat_cache = {"token": "", "expire_at": 0.0, "app_id": "", "app_secret": ""}
 
 def get_connect_args(configs):
     """
@@ -48,6 +50,94 @@ def get_mysql_config():
         use_ssl=os.getenv("MYSQL_USE_SSL", "false").lower() == "true",
         ssl_ca=os.getenv("MYSQL_SSL_CA", ""),
     )
+
+def get_feishu_config():
+    return SimpleNamespace(
+        mcp_url=os.getenv("FEISHU_MCP_URL", "https://mcp.feishu.cn/mcp"),
+        app_id=os.getenv("FEISHU_MCP_APP_ID", ""),
+        app_secret=os.getenv("FEISHU_MCP_APP_SECRET", ""),
+        allowed_tools=os.getenv("FEISHU_MCP_ALLOWED_TOOLS", ""),
+    )
+
+def get_feishu_tat(configs):
+    app_id = configs.app_id.strip()
+    app_secret = configs.app_secret.strip()
+    if not app_id or not app_secret:
+        raise ValueError("Missing Feishu app credential. Set FEISHU_MCP_APP_ID and FEISHU_MCP_APP_SECRET.")
+
+    now = time.time()
+    if (
+        _feishu_tat_cache["token"]
+        and _feishu_tat_cache["expire_at"] > now + 60
+        and _feishu_tat_cache["app_id"] == app_id
+        and _feishu_tat_cache["app_secret"] == app_secret
+    ):
+        return _feishu_tat_cache["token"]
+
+    token_url = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
+    body = json.dumps({"app_id": app_id, "app_secret": app_secret}).encode("utf-8")
+    req = request.Request(token_url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+
+    try:
+        with request.urlopen(req, timeout=30) as resp:
+            response_text = resp.read().decode("utf-8")
+    except error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(detail or str(e)) from e
+    except Exception as e:
+        raise RuntimeError(str(e)) from e
+
+    try:
+        data = json.loads(response_text)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(response_text) from e
+
+    if data.get("code") != 0:
+        raise RuntimeError(data.get("msg") or data.get("message") or "Failed to get tenant access token.")
+
+    token = data.get("tenant_access_token", "")
+    expire = int(data.get("expire", 0))
+    if not token:
+        raise RuntimeError("Feishu auth response missing tenant_access_token.")
+
+    _feishu_tat_cache["token"] = token
+    _feishu_tat_cache["expire_at"] = now + max(expire, 0)
+    _feishu_tat_cache["app_id"] = app_id
+    _feishu_tat_cache["app_secret"] = app_secret
+    return token
+
+def build_feishu_headers(configs, allowed_tools: str = ""):
+    headers = {"Content-Type": "application/json"}
+    headers["X-Lark-MCP-TAT"] = get_feishu_tat(configs)
+
+    resolved_allowed_tools = allowed_tools.strip() if allowed_tools else configs.allowed_tools.strip()
+    if resolved_allowed_tools:
+        tools = [tool.strip() for tool in resolved_allowed_tools.split(",") if tool.strip()]
+        if tools:
+            headers["X-Lark-MCP-Allowed-Tools"] = ",".join(tools)
+    return headers
+
+def call_feishu_rpc(method: str, params: dict | None, configs, allowed_tools: str = "") -> dict:
+    payload = {"jsonrpc": "2.0", "id": 1, "method": method}
+    if params is not None:
+        payload["params"] = params
+    body = json.dumps(payload).encode("utf-8")
+    headers = build_feishu_headers(configs, allowed_tools=allowed_tools)
+    req = request.Request(configs.mcp_url, data=body, headers=headers, method="POST")
+
+    try:
+        with request.urlopen(req, timeout=30) as resp:
+            response_text = resp.read().decode("utf-8")
+    except error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="ignore")
+        return {"jsonrpc": "2.0", "id": 1, "error": {"code": e.code, "message": detail or str(e)}}
+    except Exception as e:
+        return {"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": str(e)}}
+
+    try:
+        return json.loads(response_text)
+    except json.JSONDecodeError:
+        return {"jsonrpc": "2.0", "id": 1, "error": {"code": -2, "message": response_text}}
 
 def execute_query(sql, configs):
     """
@@ -107,6 +197,44 @@ def read_sql(query_sql: str) -> str:
         return result_json
     except Exception as e:
         return f"Error executing query: {str(e)}"
+
+@mcp.tool()
+def feishu_list_tools(allowed_tools: str = "") -> str:
+    try:
+        config = get_feishu_config()
+        init_result = call_feishu_rpc("initialize", None, config, allowed_tools=allowed_tools)
+        if init_result.get("error"):
+            return json.dumps(init_result, ensure_ascii=False)
+
+        result = call_feishu_rpc("tools/list", None, config, allowed_tools=allowed_tools)
+        return json.dumps(result, ensure_ascii=False)
+    except Exception as e:
+        return f"Error listing Feishu tools: {str(e)}"
+
+@mcp.tool()
+def feishu_call_tool(tool_name: str, arguments_json: str = "{}", allowed_tools: str = "") -> str:
+    if not tool_name or not tool_name.strip():
+        return "Error: tool_name is required."
+
+    try:
+        arguments = json.loads(arguments_json)
+    except json.JSONDecodeError:
+        return "Error: arguments_json must be valid JSON."
+
+    if not isinstance(arguments, dict):
+        return "Error: arguments_json must be a JSON object."
+
+    try:
+        config = get_feishu_config()
+        init_result = call_feishu_rpc("initialize", None, config, allowed_tools=allowed_tools)
+        if init_result.get("error"):
+            return json.dumps(init_result, ensure_ascii=False)
+
+        params = {"name": tool_name.strip(), "arguments": arguments}
+        result = call_feishu_rpc("tools/call", params, config, allowed_tools=allowed_tools)
+        return json.dumps(result, ensure_ascii=False)
+    except Exception as e:
+        return f"Error calling Feishu tool: {str(e)}"
 
 def main():
     """Entry point for the package."""
