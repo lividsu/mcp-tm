@@ -9,6 +9,8 @@ This package provides a Model Context Protocol (MCP) server with:
 - **Read-only Access**: Only allows `SELECT` and `SHOW` statements for SQL safety.
 - **MySQL SSL Support**: Supports SSL connections for cloud databases.
 - **Feishu Remote MCP**: Supports `initialize`, `tools/list`, and `tools/call` against Feishu MCP endpoint.
+- **Feishu Sheets Read/Write**: Supports reading and writing Feishu Sheets via Open API.
+- **Feishu Bitable Read/Write**: Supports reading and batch writing Feishu Bitable with optional table clear.
 - **Env-based Config**: Uses `.env` for all credentials and endpoint settings.
 
 ## Installation
@@ -40,6 +42,7 @@ This package provides a Model Context Protocol (MCP) server with:
 
     # Feishu MCP
     FEISHU_MCP_URL=https://mcp.feishu.cn/mcp
+    FEISHU_OPEN_API_URL=https://open.feishu.cn/open-apis
     FEISHU_MCP_APP_ID=cli_xxx
     FEISHU_MCP_APP_SECRET=xxx
     FEISHU_MCP_ALLOWED_TOOLS=search-doc,fetch-doc,create-doc,update-doc
@@ -84,3 +87,50 @@ Calls a specific Feishu MCP tool.
     -   `allowed_tools` (string, optional): Comma-separated tool names for this call only.
 -   **Returns**:
     -   JSON-RPC response string from Feishu MCP.
+
+### `feishu_read_sheet`
+
+Reads data from a Feishu Sheet range.
+
+-   **Arguments**:
+    -   `spreadsheet_token` (string): Spreadsheet token in URL.
+    -   `sheet_id` (string): Sheet ID in URL.
+    -   `range_ref` (string, optional): Range part for API path. Empty means reading by `sheet_id`.
+-   **Returns**:
+    -   Open API JSON response string.
+
+### `feishu_write_sheet`
+
+Writes data to a Feishu Sheet.
+
+-   **Arguments**:
+    -   `spreadsheet_token` (string): Spreadsheet token in URL.
+    -   `sheet_id` (string): Sheet ID in URL.
+    -   `values_json` (string): JSON string of either 2D array or object array.
+    -   `start_cell` (string, optional): Start cell like `A1`.
+    -   `clear_sheet` (bool, optional): Clear existing used range before write.
+-   **Returns**:
+    -   JSON string with write result and write range.
+
+### `feishu_read_bitable`
+
+Reads records from a Feishu Bitable table.
+
+-   **Arguments**:
+    -   `app_token` (string): Bitable app token.
+    -   `table_id` (string): Bitable table ID.
+    -   `page_size` (int, optional): Page size (max 500).
+-   **Returns**:
+    -   JSON string containing all fetched records.
+
+### `feishu_write_bitable`
+
+Batch writes records into a Feishu Bitable table.
+
+-   **Arguments**:
+    -   `app_token` (string): Bitable app token.
+    -   `table_id` (string): Bitable table ID.
+    -   `records_json` (string): JSON object array. Keys should match field names.
+    -   `clear_table` (bool, optional): Delete existing records before write.
+-   **Returns**:
+    -   JSON string with summary including written records and ignored fields.
